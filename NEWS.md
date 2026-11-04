@@ -1,3 +1,18 @@
+# NOVA (development version)
+
+### Fixed
+
+* **Heatmaps no longer show raw values under a "z_score scaling" title.** If a single
+  metric had no spread across the heatmap's groups — identical in every group (a burst
+  metric that is zero everywhere), or a heatmap with only one group — `apply_scaling()`
+  discarded the whole scaled matrix and drew the unscaled one, keeping the scaled title and
+  a diverging colour scale centred on zero. Scaling is now per metric: a metric with no
+  spread is shown as 0, which is its exact centred value, and under `scale_method =
+  "robust"` a metric with zero MAD whose values still differ is shown as `NA`, since it has
+  no defined unit. Both cases warn and name the metrics. A scaling error now surfaces
+  instead of returning the raw matrix. The bundled example has no such metric, so its
+  heatmaps are unchanged.
+
 # NOVA 0.5.0
 
 ## Published data, and a smaller public API

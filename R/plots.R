@@ -1914,33 +1914,44 @@ create_mea_heatmaps_enhanced <- function(
     if (is.null(matrix_data)) return(NULL)
     
     if (verbose) message("    Applying ", method, " scaling...")
-    
-    tryCatch({
-      scaled_matrix <- switch(method,
-                              "z_score" = scale(matrix_data),
-                              "min_max" = {
-                                min_val <- min(matrix_data, na.rm = TRUE)
-                                max_val <- max(matrix_data, na.rm = TRUE)
-                                if (max_val > min_val) (matrix_data - min_val) / (max_val - min_val) else matrix_data
-                              },
-                              "robust" = scale(matrix_data, 
-                                               center = apply(matrix_data, 2, median, na.rm = TRUE),
-                                               scale = apply(matrix_data, 2, mad, na.rm = TRUE)),
-                              "none" = matrix_data,
-                              matrix_data
-      )
-      
-      # Handle any scaling issues
-      if (any(is.na(scaled_matrix)) && !any(is.na(matrix_data))) {
-        warning("Scaling introduced NA values, using original matrix")
-        scaled_matrix <- matrix_data
+
+    # Scale column by column. A column with no spread (one group, or identical
+    # values) has nothing to divide by: its centred values are exactly 0 when
+    # nothing deviates, and have no defined unit when something does (robust
+    # scaling, MAD = 0). Neither case may fall back to raw values -- the plot
+    # title would still say the matrix was scaled.
+    standardize <- function(center, spread) {
+      dev <- sweep(matrix_data, 2, center)
+      flat <- is.na(spread) | spread == 0
+      out <- sweep(dev, 2, ifelse(flat, 1, spread), "/")
+      undefined <- flat & colSums(dev != 0, na.rm = TRUE) > 0
+      out[, undefined] <- NA
+      if (any(flat & !undefined)) {
+        warning(method, " scaling: no spread across groups for ",
+                paste(colnames(matrix_data)[flat & !undefined], collapse = ", "),
+                "; shown as 0", call. = FALSE)
       }
-      
-      return(scaled_matrix)
-    }, error = function(e) {
-      if (verbose) message("    x Scaling error: ", e$message)
-      return(matrix_data)
-    })
+      if (any(undefined)) {
+        warning(method, " scaling: zero spread but unequal values for ",
+                paste(colnames(matrix_data)[undefined], collapse = ", "),
+                "; shown as NA", call. = FALSE)
+      }
+      out
+    }
+
+    switch(method,
+           "z_score" = standardize(colMeans(matrix_data, na.rm = TRUE),
+                                   apply(matrix_data, 2, sd, na.rm = TRUE)),
+           "min_max" = {
+             min_val <- min(matrix_data, na.rm = TRUE)
+             max_val <- max(matrix_data, na.rm = TRUE)
+             if (max_val > min_val) (matrix_data - min_val) / (max_val - min_val) else matrix_data
+           },
+           "robust" = standardize(apply(matrix_data, 2, median, na.rm = TRUE),
+                                  apply(matrix_data, 2, mad, na.rm = TRUE)),
+           "none" = matrix_data,
+           matrix_data
+    )
   }
   
   # Enhanced color scheme function (matching R Markdown)

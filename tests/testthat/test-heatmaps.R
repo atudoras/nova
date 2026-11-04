@@ -150,6 +150,44 @@ test_that("create_mea_heatmaps_enhanced split_by returns one result per level", 
   expect_true(all(c("WT","KO") %in% names(result$split_results)))
 })
 
+# A metric that never varies across groups (no bursts anywhere) has no spread to
+# divide by. Regression: that one column made apply_scaling() discard the whole
+# z-scored matrix and return raw values under a "z_score scaling" title.
+make_flat_metric_data <- function() {
+  data.frame(
+    Well      = sprintf("W%d", 1:9),
+    Treatment = rep(c("Control", "DrugA", "DrugB"), each = 3),
+    Genotype  = "WT",
+    Timepoint = "baseline",
+    Variable  = rep(c("Mean Firing Rate (Hz)", "Burst Rate (Hz)"), each = 9),
+    Value     = c(1:9, rep(0, 9)),
+    stringsAsFactors = FALSE
+  )
+}
+
+test_that("one flat metric does not revert a z-score heatmap to raw values", {
+  w <- capture_warnings(
+    res <- create_mea_heatmaps_enhanced(data = make_flat_metric_data(),
+                                        value_column = "Value",
+                                        save_plots = FALSE, verbose = FALSE))
+  m <- res$treatment_heatmap$scaled_data
+  # Treatment means are 2, 5, 8: z-scores -1, 0, 1, whatever the flat column does.
+  expect_equal(unname(m[, "Mean Firing Rate (Hz)"]), c(-1, 0, 1))
+  expect_equal(unname(m[, "Burst Rate (Hz)"]), c(0, 0, 0))
+  expect_true(any(grepl("Burst Rate (Hz)", w, fixed = TRUE)))
+})
+
+test_that("a single group z-scores to zero, never to its raw values", {
+  w <- capture_warnings(
+    res <- create_mea_heatmaps_enhanced(data = make_flat_metric_data(),
+                                        value_column = "Value",
+                                        save_plots = FALSE, verbose = FALSE))
+  # Genotype has one level, so every column has one row and no spread.
+  m <- res$genotype_heatmap$scaled_data
+  expect_true(all(m == 0))
+  expect_true(any(grepl("Mean Firing Rate (Hz)", w, fixed = TRUE)))
+})
+
 test_that("split_by = 'combination' creates a combination_result with pheatmap", {
   set.seed(42)
   df <- data.frame(
