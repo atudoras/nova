@@ -1790,27 +1790,17 @@ create_mea_heatmaps_enhanced <- function(
     levels_to_split <- sort(unique(data[[split_by]]))
     if (verbose) message("split_by = ", split_by, " -> ", length(levels_to_split), " groups")
     if (verbose) cat("split_by =", split_by, "->", length(levels_to_split), "groups\n")
+    # Forward every argument as it stands now (data loaded and filtered,
+    # value_column resolved). A hand-written list here silently dropped
+    # min_observations, quality_threshold, cluster_method and the plot settings.
+    split_args <- mget(names(formals(sys.function())), envir = environment())
+    split_args$processing_result <- NULL
+    split_args$split_by          <- NULL
+    split_args$verbose           <- FALSE
     split_results <- lapply(stats::setNames(levels_to_split, levels_to_split), function(lvl) {
-      sub_data <- data[data[[split_by]] == lvl, , drop = FALSE]
-      create_mea_heatmaps_enhanced(
-        data               = sub_data,
-        value_column       = value_column,
-        variable_column    = variable_column,
-        grouping_columns   = grouping_columns,
-        sample_id_columns  = sample_id_columns,
-        timepoint_column   = timepoint_column,
-        scale_method       = scale_method,
-        aggregation_method = aggregation_method,
-        cluster_rows       = cluster_rows,
-        cluster_cols       = cluster_cols,
-        create_individual_heatmaps  = create_individual_heatmaps,
-        create_combined_heatmap     = create_combined_heatmap,
-        create_variable_correlation = create_variable_correlation,
-        save_plots         = save_plots,
-        output_dir         = if (!is.null(output_dir)) file.path(output_dir, lvl) else NULL,
-        verbose            = FALSE,
-        return_data        = return_data
-      )
+      split_args$data       <- data[data[[split_by]] == lvl, , drop = FALSE]
+      split_args$output_dir <- if (!is.null(output_dir)) file.path(output_dir, lvl) else NULL
+      do.call(create_mea_heatmaps_enhanced, split_args)
     })
     return(list(split_by = split_by, split_results = split_results))
   }
@@ -1926,7 +1916,9 @@ create_mea_heatmaps_enhanced <- function(
       out <- sweep(dev, 2, ifelse(flat, 1, spread), "/")
       undefined <- flat & colSums(dev != 0, na.rm = TRUE) > 0
       out[, undefined] <- NA
-      if (any(flat & !undefined)) {
+      if (nrow(matrix_data) < 2) {
+        warning(method, " scaling: only one group, so every metric is shown as 0", call. = FALSE)
+      } else if (any(flat & !undefined)) {
         warning(method, " scaling: no spread across groups for ",
                 paste(colnames(matrix_data)[flat & !undefined], collapse = ", "),
                 "; shown as 0", call. = FALSE)
@@ -2128,9 +2120,24 @@ create_mea_heatmaps_enhanced <- function(
   
   # Handle missing values and quality filtering
   data <- handle_missing_values(data, value_column, missing_value_handling, verbose)
-  data <- quality_filter(data, variable_column, value_column, available_grouping, 
+  n_obs_max <- if (nrow(data) > 0) max(table(data[[variable_column]])) else 0
+  data <- quality_filter(data, variable_column, value_column, available_grouping,
                          quality_threshold, min_observations, verbose)
-  
+
+  # Nothing left is a finding, not a set of empty heatmaps: say which threshold
+  # removed it, then skip every heatmap and still return the metadata.
+  if (nrow(data) == 0) {
+    warning("Quality filtering left nothing to plot: ",
+            if (n_obs_max < min_observations) {
+              paste0("the best-sampled variable has ", n_obs_max,
+                     " observations, below min_observations = ", min_observations)
+            } else {
+              paste0("no group reaches quality_threshold = ", quality_threshold)
+            },
+            ". No heatmaps drawn.", call. = FALSE)
+    create_individual_heatmaps <- create_combined_heatmap <- create_variable_correlation <- FALSE
+  }
+
   # Set up output directory only if we're actually saving
   if (save_plots && !is.null(output_dir)) {
     if (!dir.exists(output_dir)) {

@@ -142,12 +142,49 @@ test_that("create_mea_heatmaps_enhanced split_by returns one result per level", 
     data         = df,
     value_column = "Value",
     split_by     = "Genotype",
+    min_observations = 1,
     verbose      = FALSE,
     save_plots   = FALSE
   )
   expect_true("split_results" %in% names(result))
   expect_equal(length(result$split_results), 2)
   expect_true(all(c("WT","KO") %in% names(result$split_results)))
+})
+
+# Each split has 2 observations per variable, below the default
+# min_observations = 3. Regression: the split recursion forwarded only some
+# arguments, so a caller's min_observations never reached the splits and every
+# split came back with no heatmaps.
+make_small_split_data <- function() {
+  data.frame(
+    Well      = rep(c("A1","A2","B1","B2"), each = 2),
+    Treatment = rep(c("PBS","PBS","KA","KA"), each = 2),
+    Genotype  = rep(c("WT","KO","WT","KO"), each = 2),
+    Timepoint = "baseline",
+    Variable  = rep(c("Firing Rate","Burst Rate"), 4),
+    Value     = c(1, 2, 3, 4, 5, 6, 7, 8),
+    stringsAsFactors = FALSE
+  )
+}
+
+test_that("split_by passes the caller's arguments to every split", {
+  result <- suppressWarnings(create_mea_heatmaps_enhanced(
+    data = make_small_split_data(), value_column = "Value", split_by = "Genotype",
+    min_observations = 1, save_plots = FALSE, verbose = FALSE))
+  for (lvl in c("WT", "KO")) {
+    expect_s3_class(result$split_results[[lvl]]$treatment_heatmap$heatmap, "pheatmap")
+  }
+})
+
+test_that("quality filtering that leaves nothing to plot says so", {
+  w <- capture_warnings(
+    result <- create_mea_heatmaps_enhanced(
+      data = make_small_split_data(), value_column = "Value", split_by = "Genotype",
+      save_plots = FALSE, verbose = FALSE))
+  expect_true(any(grepl("2 observations, below min_observations = 3", w, fixed = TRUE)))
+  expect_false(any(grepl("-Inf", w, fixed = TRUE)))
+  expect_null(result$split_results$WT$treatment_heatmap)
+  expect_false(is.null(result$split_results$WT$metadata))
 })
 
 # A metric that never varies across groups (no bursts anywhere) has no spread to
@@ -185,7 +222,7 @@ test_that("a single group z-scores to zero, never to its raw values", {
   # Genotype has one level, so every column has one row and no spread.
   m <- res$genotype_heatmap$scaled_data
   expect_true(all(m == 0))
-  expect_true(any(grepl("Mean Firing Rate (Hz)", w, fixed = TRUE)))
+  expect_true(any(grepl("only one group", w, fixed = TRUE)))
 })
 
 test_that("split_by = 'combination' creates a combination_result with pheatmap", {

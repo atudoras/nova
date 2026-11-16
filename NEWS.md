@@ -9,9 +9,20 @@
   a diverging colour scale centred on zero. Scaling is now per metric: a metric with no
   spread is shown as 0, which is its exact centred value, and under `scale_method =
   "robust"` a metric with zero MAD whose values still differ is shown as `NA`, since it has
-  no defined unit. Both cases warn and name the metrics. A scaling error now surfaces
-  instead of returning the raw matrix. The bundled example has no such metric, so its
-  heatmaps are unchanged.
+  no defined unit. Both cases warn and name the metrics, or say there is only one group.
+  A scaling error now surfaces instead of returning the raw matrix. The bundled example
+  has no such metric, so its heatmaps are unchanged.
+* **`split_by` passes every argument to each split.** The per-level call forwarded a
+  hand-written subset, so `min_observations`, `quality_threshold`,
+  `missing_value_handling`, `cluster_method` and every plot setting (`fontsize`,
+  `plot_width`, `dpi`, ...) reverted to their defaults inside each split. Lowering
+  `min_observations` could not rescue a small split, and `cluster_method = "manhattan"`
+  still clustered each split by euclidean distance.
+* **Quality filtering that removes everything says so.** When no variable reached
+  `min_observations`, the function went on to draw empty heatmaps, warned only "no
+  non-missing arguments to max; returning -Inf", and returned an empty list without
+  `metadata`. It now warns with the best-sampled variable's count against the threshold,
+  draws nothing, and still returns `metadata`.
 
 # NOVA 0.5.0
 
