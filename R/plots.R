@@ -1708,6 +1708,53 @@ create_mea_heatmaps_enhanced <- function(
   }
   if (nrow(data) == 0) stop("No data remaining after applying filters.")
 
+  # Enhanced scaling function (matching R Markdown)
+  apply_scaling <- function(matrix_data, method = scale_method, verbose = FALSE) {
+    if (is.null(matrix_data)) return(NULL)
+    
+    if (verbose) message("    Applying ", method, " scaling...")
+
+    # Scale column by column. A column with no spread (one group, or identical
+    # values) has nothing to divide by: its centred values are exactly 0 when
+    # nothing deviates, and have no defined unit when something does (robust
+    # scaling, MAD = 0). Neither case may fall back to raw values -- the plot
+    # title would still say the matrix was scaled.
+    standardize <- function(center, spread) {
+      dev <- sweep(matrix_data, 2, center)
+      flat <- is.na(spread) | spread == 0
+      out <- sweep(dev, 2, ifelse(flat, 1, spread), "/")
+      undefined <- flat & colSums(dev != 0, na.rm = TRUE) > 0
+      out[, undefined] <- NA
+      if (nrow(matrix_data) < 2) {
+        warning(method, " scaling: only one group, so every metric is shown as 0", call. = FALSE)
+      } else if (any(flat & !undefined)) {
+        warning(method, " scaling: no spread across groups for ",
+                paste(colnames(matrix_data)[flat & !undefined], collapse = ", "),
+                "; shown as 0", call. = FALSE)
+      }
+      if (any(undefined)) {
+        warning(method, " scaling: zero spread but unequal values for ",
+                paste(colnames(matrix_data)[undefined], collapse = ", "),
+                "; shown as NA", call. = FALSE)
+      }
+      out
+    }
+
+    switch(method,
+           "z_score" = standardize(colMeans(matrix_data, na.rm = TRUE),
+                                   apply(matrix_data, 2, sd, na.rm = TRUE)),
+           "min_max" = {
+             min_val <- min(matrix_data, na.rm = TRUE)
+             max_val <- max(matrix_data, na.rm = TRUE)
+             if (max_val > min_val) (matrix_data - min_val) / (max_val - min_val) else matrix_data
+           },
+           "robust" = standardize(apply(matrix_data, 2, median, na.rm = TRUE),
+                                  apply(matrix_data, 2, mad, na.rm = TRUE)),
+           "none" = matrix_data,
+           matrix_data
+    )
+  }
+  
   # -- combination heatmap (Treatment x Genotype) ------------------------------
   if (!is.null(split_by) && split_by == "combination") {
     if (!all(c("Treatment", "Genotype") %in% names(data))) {
@@ -1745,11 +1792,11 @@ create_mea_heatmaps_enhanced <- function(
       mat <- mat[, colSums(!is.na(mat)) > 0, drop = FALSE]
       if (ncol(mat) == 0) {
         warning("combination heatmap: all variable columns are NA after aggregation. Skipping.")
-        return(result)
+        return(list())
       }
 
       # Z-score per column (variable) so all variables are on a comparable scale
-      mat_scaled <- scale(mat)
+      mat_scaled <- apply_scaling(mat, "z_score")
       mat_scaled[mat_scaled >  3] <-  3   # cap outliers at +/-3 SD
       mat_scaled[mat_scaled < -3] <- -3
 
@@ -1897,53 +1944,6 @@ create_mea_heatmaps_enhanced <- function(
     }
     
     return(data)
-  }
-  
-  # Enhanced scaling function (matching R Markdown)
-  apply_scaling <- function(matrix_data, method = scale_method, verbose = FALSE) {
-    if (is.null(matrix_data)) return(NULL)
-    
-    if (verbose) message("    Applying ", method, " scaling...")
-
-    # Scale column by column. A column with no spread (one group, or identical
-    # values) has nothing to divide by: its centred values are exactly 0 when
-    # nothing deviates, and have no defined unit when something does (robust
-    # scaling, MAD = 0). Neither case may fall back to raw values -- the plot
-    # title would still say the matrix was scaled.
-    standardize <- function(center, spread) {
-      dev <- sweep(matrix_data, 2, center)
-      flat <- is.na(spread) | spread == 0
-      out <- sweep(dev, 2, ifelse(flat, 1, spread), "/")
-      undefined <- flat & colSums(dev != 0, na.rm = TRUE) > 0
-      out[, undefined] <- NA
-      if (nrow(matrix_data) < 2) {
-        warning(method, " scaling: only one group, so every metric is shown as 0", call. = FALSE)
-      } else if (any(flat & !undefined)) {
-        warning(method, " scaling: no spread across groups for ",
-                paste(colnames(matrix_data)[flat & !undefined], collapse = ", "),
-                "; shown as 0", call. = FALSE)
-      }
-      if (any(undefined)) {
-        warning(method, " scaling: zero spread but unequal values for ",
-                paste(colnames(matrix_data)[undefined], collapse = ", "),
-                "; shown as NA", call. = FALSE)
-      }
-      out
-    }
-
-    switch(method,
-           "z_score" = standardize(colMeans(matrix_data, na.rm = TRUE),
-                                   apply(matrix_data, 2, sd, na.rm = TRUE)),
-           "min_max" = {
-             min_val <- min(matrix_data, na.rm = TRUE)
-             max_val <- max(matrix_data, na.rm = TRUE)
-             if (max_val > min_val) (matrix_data - min_val) / (max_val - min_val) else matrix_data
-           },
-           "robust" = standardize(apply(matrix_data, 2, median, na.rm = TRUE),
-                                  apply(matrix_data, 2, mad, na.rm = TRUE)),
-           "none" = matrix_data,
-           matrix_data
-    )
   }
   
   # Enhanced color scheme function (matching R Markdown)
@@ -2234,54 +2234,55 @@ create_mea_heatmaps_enhanced <- function(
         !all(is.na(x)) && var(x, na.rm = TRUE) > 0
       })
       
+      # No return() here: inside tryCatch() it would exit the whole function and
+      # drop the metadata built after this block.
       if (sum(valid_cols) < 2) {
         if (verbose) message("Insufficient valid variables for correlation analysis")
-        return(results)
-      }
-      
-      cor_matrix_data <- cor_matrix_data[, valid_cols]
-      
-      # Calculate correlation with error handling
-      cor_matrix <- cor(cor_matrix_data, use = "pairwise.complete.obs", method = "pearson")
-      
-      # Check for valid correlation matrix
-      if (nrow(cor_matrix) > 1 && !any(is.na(diag(cor_matrix))) && !any(is.infinite(cor_matrix))) {
-        
-        # Calculate plot dimensions
-        plot_width_cor <- max(6, min(10 + ncol(cor_matrix) * 0.2, 20))
-        plot_height_cor <- max(4, min(8 + nrow(cor_matrix) * 0.2, 16))
-        
-        p <- pheatmap(
-          cor_matrix,
-          cluster_rows = cluster_rows,
-          cluster_cols = cluster_cols,
-          show_rownames = show_rownames,
-          show_colnames = show_colnames,
-          fontsize = fontsize,
-          color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
-          breaks = seq(-1, 1, length.out = 101),
-          main = "Variable Correlation - Pearson",
-          clustering_distance_rows = "correlation",
-          clustering_distance_cols = "correlation",
-          display_numbers = TRUE,
-          number_format = "%.2f",
-          filename = if(save_plots) file.path(output_dir, paste0("variable_correlation.", plot_format)) else NA,
-          width = plot_width_cor,
-          height = plot_height_cor,
-          dpi = dpi,
-          silent = !verbose
-        )
-        
-        results$variable_correlation <- list(
-          heatmap = p,
-          correlation_matrix = cor_matrix
-        )
-        
-        if (verbose) message("Variable correlation heatmap created successfully")
       } else {
-        if (verbose) message("Invalid correlation matrix - contains NAs or infinite values")
+        cor_matrix_data <- cor_matrix_data[, valid_cols]
+
+        # Calculate correlation with error handling
+        cor_matrix <- cor(cor_matrix_data, use = "pairwise.complete.obs", method = "pearson")
+
+        # Check for valid correlation matrix
+        if (nrow(cor_matrix) > 1 && !any(is.na(diag(cor_matrix))) && !any(is.infinite(cor_matrix))) {
+
+          # Calculate plot dimensions
+          plot_width_cor <- max(6, min(10 + ncol(cor_matrix) * 0.2, 20))
+          plot_height_cor <- max(4, min(8 + nrow(cor_matrix) * 0.2, 16))
+
+          p <- pheatmap(
+            cor_matrix,
+            cluster_rows = cluster_rows,
+            cluster_cols = cluster_cols,
+            show_rownames = show_rownames,
+            show_colnames = show_colnames,
+            fontsize = fontsize,
+            color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
+            breaks = seq(-1, 1, length.out = 101),
+            main = "Variable Correlation - Pearson",
+            clustering_distance_rows = "correlation",
+            clustering_distance_cols = "correlation",
+            display_numbers = TRUE,
+            number_format = "%.2f",
+            filename = if(save_plots) file.path(output_dir, paste0("variable_correlation.", plot_format)) else NA,
+            width = plot_width_cor,
+            height = plot_height_cor,
+            dpi = dpi,
+            silent = !verbose
+          )
+
+          results$variable_correlation <- list(
+            heatmap = p,
+            correlation_matrix = cor_matrix
+          )
+
+          if (verbose) message("Variable correlation heatmap created successfully")
+        } else {
+          if (verbose) message("Invalid correlation matrix - contains NAs or infinite values")
+        }
       }
-      
+
     }, error = function(e) {
       if (verbose) message("Error creating correlation heatmap: ", e$message)
     })

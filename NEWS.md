@@ -23,6 +23,15 @@
   non-missing arguments to max; returning -Inf", and returned an empty list without
   `metadata`. It now warns with the best-sampled variable's count against the threshold,
   draws nothing, and still returns `metadata`.
+* **`split_by = "combination"` survives a flat metric and all-missing values.** It
+  z-scored with `scale()`, which turns a metric that is identical in every well into NaN,
+  and clustering then stopped with "NA/NaN/Inf in foreign function call". It now uses the
+  same per-metric scaling as the other heatmaps. With no usable values at all it returned
+  an undefined object and failed with "object 'result' not found"; it now warns and
+  returns an empty list.
+* **Results keep their `metadata` when too few metrics vary to correlate.** A `return()`
+  inside the correlation block's `tryCatch()` exited the whole function, so any run with
+  fewer than two varying metrics came back without `metadata`.
 
 # NOVA 0.5.0
 

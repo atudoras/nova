@@ -225,6 +225,43 @@ test_that("a single group z-scores to zero, never to its raw values", {
   expect_true(any(grepl("only one group", w, fixed = TRUE)))
 })
 
+test_that("a run with too few varying metrics to correlate still returns metadata", {
+  # Regression: the correlation block's return() sat inside tryCatch(), so it
+  # returned from the whole function and dropped the metadata.
+  res <- suppressWarnings(create_mea_heatmaps_enhanced(
+    data = make_flat_metric_data(), value_column = "Value",
+    save_plots = FALSE, verbose = FALSE))
+  expect_null(res$variable_correlation)
+  expect_false(is.null(res$metadata))
+})
+
+make_flat_combo_data <- function() {
+  d <- make_flat_metric_data()
+  d$Genotype <- rep(c("WT", "KO", "WT"), 6)
+  d
+}
+
+test_that("combination heatmap survives a metric that is flat in every well", {
+  # Regression: scale() turned the flat column into NaN and clustering failed.
+  w <- capture_warnings(
+    res <- create_mea_heatmaps_enhanced(
+      data = make_flat_combo_data(), value_column = "Value",
+      split_by = "combination", save_plots = FALSE, verbose = FALSE))
+  expect_s3_class(res$combination_result$heatmap, "pheatmap")
+  expect_true(any(grepl("Burst Rate (Hz)", w, fixed = TRUE)))
+})
+
+test_that("combination heatmap with no usable values warns instead of failing", {
+  d <- make_flat_combo_data()
+  d$Value <- NA_real_
+  expect_warning(
+    res <- create_mea_heatmaps_enhanced(
+      data = d, value_column = "Value",
+      split_by = "combination", save_plots = FALSE, verbose = FALSE),
+    "all variable columns are NA")
+  expect_null(res$combination_result)
+})
+
 test_that("split_by = 'combination' creates a combination_result with pheatmap", {
   set.seed(42)
   df <- data.frame(
