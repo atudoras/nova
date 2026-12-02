@@ -1,6 +1,6 @@
 # plots.R
 # Functions for visualizing MEA data and PCA results
-#' @importFrom dplyr filter mutate select group_by summarise arrange %>% n case_when bind_rows full_join rename distinct first last n_distinct row_number
+#' @importFrom dplyr filter mutate select group_by summarise arrange %>% n case_when bind_rows full_join rename distinct first last n_distinct
 #' @importFrom ggplot2 ggplot aes geom_point geom_line geom_segment labs theme_minimal theme coord_fixed scale_color_manual scale_shape_manual guides guide_legend facet_wrap stat_ellipse
 #' @importFrom ggrepel geom_text_repel
 #' @importFrom stringr str_to_title str_detect
@@ -1485,7 +1485,8 @@ plot_pca_trajectories_general <- function(pca_results,
 #'   Function will auto-detect which columns are available.
 #' @param sample_id_columns Character vector of columns jointly identifying one sample
 #'   (default: \code{c("Experiment", "Well")}). Used to key the rows of the
-#'   \code{split_by = "combination"} heatmap. Well IDs repeat across plates, so dropping
+#'   \code{split_by = "combination"} heatmap and, together with the timepoint, of the
+#'   variable correlation. Well IDs repeat across plates, so dropping
 #'   \code{"Experiment"} pools the same well from different experiments into a single row.
 #'   The main per-group heatmaps deliberately pool replicate wells and are unaffected.
 #' @param timepoint_column Character string specifying the timepoint column (default: "Timepoint").
@@ -1530,7 +1531,10 @@ plot_pca_trajectories_general <- function(pca_results,
 #' \describe{
 #'   \item{individual_heatmaps}{Named list of heatmap objects for each grouping variable}
 #'   \item{combined_heatmap}{Heatmap object for grouping variable interactions (if applicable)}
-#'   \item{variable_correlation}{List with correlation heatmap and correlation matrix}
+#'   \item{variable_correlation}{List with correlation heatmap and correlation matrix: Pearson r
+#'     between metrics across well x timepoint samples, the rows
+#'     \code{pca_analysis_enhanced()} uses. Descriptive only: samples from one well are
+#'     repeated measures, and treatment, well and time effects are all pooled.}
 #'   \item{metadata}{List containing processing information and parameters used}
 #' }
 #' Each heatmap object contains: heatmap (pheatmap object), scaled_data (processed matrix),
@@ -2201,38 +2205,37 @@ create_mea_heatmaps_enhanced <- function(
     if (verbose) message("\n--- Creating Variable Correlation Heatmap ---")
     
     tryCatch({
-      # Prepare data for correlation - more robust approach
+      # One row per sample, keyed as pca_analysis_enhanced() keys its rows
+      # (well x timepoint). With no missing values this is the matrix a scaled PCA
+      # decomposes, so it explains the loadings.
+      unit_cols <- intersect(sample_id_columns, names(data))
+      key_cols  <- unique(c(unit_cols, intersect(timepoint_column, names(data)), available_grouping))
       cor_prep <- data %>%
         mutate(!!sym(value_column) := as.numeric(!!sym(value_column))) %>%
         filter(!is.na(!!sym(value_column))) %>%
-        # Create unique sample identifier to avoid aggregation issues
-        group_by(across(all_of(c(variable_column, available_grouping)))) %>%
-        summarise(avg_value = mean(!!sym(value_column), na.rm = TRUE), .groups = 'drop') %>%
-        # Create sample ID based on grouping variables
-        unite("sample_id", all_of(available_grouping), sep = "_", remove = FALSE) %>%
-        mutate(sample_id = paste0(sample_id, "_", row_number()))
-      
-      if (verbose) {
-        message("Correlation prep dimensions: ", nrow(cor_prep), " rows")
-        message("Number of variables: ", length(unique(cor_prep[[variable_column]])))
-        message("Number of samples: ", length(unique(cor_prep$sample_id)))
-      }
+        group_by(across(all_of(c(key_cols, variable_column)))) %>%
+        summarise(avg_value = mean(!!sym(value_column)), .groups = 'drop')
       
       # Create wide format
       cor_wide <- cor_prep %>%
-        select(sample_id, all_of(variable_column), avg_value) %>%
-        pivot_wider(names_from = all_of(variable_column), 
+        pivot_wider(id_cols = all_of(key_cols),
+                    names_from = all_of(variable_column), 
                     values_from = avg_value, 
-                    values_fill = NA) %>%
-        column_to_rownames("sample_id")
+                    values_fill = NA)
+      
+      # Rows from one well are repeated measures, so the row count alone would
+      # overstate the replication.
+      n_label <- paste(nrow(cor_wide), "samples")
+      if (length(unit_cols) > 0) {
+        n_label <- paste(n_label, "from", nrow(distinct(cor_wide[unit_cols])), "wells")
+      }
+      if (verbose) message("Correlation input: ", n_label)
       
       # Convert to numeric matrix
-      cor_matrix_data <- as.matrix(cor_wide)
+      cor_matrix_data <- as.matrix(cor_wide[setdiff(names(cor_wide), key_cols)])
       
       # Remove columns with all NAs or no variation
-      valid_cols <- apply(cor_matrix_data, 2, function(x) {
-        !all(is.na(x)) && var(x, na.rm = TRUE) > 0
-      })
+      valid_cols <- apply(cor_matrix_data, 2, function(x) isTRUE(var(x, na.rm = TRUE) > 0))
       
       # No return() here: inside tryCatch() it would exit the whole function and
       # drop the metadata built after this block.
@@ -2245,7 +2248,7 @@ create_mea_heatmaps_enhanced <- function(
         cor_matrix <- cor(cor_matrix_data, use = "pairwise.complete.obs", method = "pearson")
 
         # Check for valid correlation matrix
-        if (nrow(cor_matrix) > 1 && !any(is.na(diag(cor_matrix))) && !any(is.infinite(cor_matrix))) {
+        if (!anyNA(cor_matrix)) {
 
           # Calculate plot dimensions
           plot_width_cor <- max(6, min(10 + ncol(cor_matrix) * 0.2, 20))
@@ -2260,11 +2263,12 @@ create_mea_heatmaps_enhanced <- function(
             fontsize = fontsize,
             color = colorRampPalette(c("#2166AC", "white", "#B2182B"))(100),
             breaks = seq(-1, 1, length.out = 101),
-            main = "Variable Correlation - Pearson",
-            clustering_distance_rows = "correlation",
-            clustering_distance_cols = "correlation",
+            main = paste0("Variable Correlation - Pearson (", n_label, ")"),
+            clustering_distance_rows = stats::as.dist(1 - cor_matrix),
+            clustering_distance_cols = stats::as.dist(1 - cor_matrix),
             display_numbers = TRUE,
             number_format = "%.2f",
+            number_color = "black",
             filename = if(save_plots) file.path(output_dir, paste0("variable_correlation.", plot_format)) else NA,
             width = plot_width_cor,
             height = plot_height_cor,
@@ -2279,12 +2283,13 @@ create_mea_heatmaps_enhanced <- function(
 
           if (verbose) message("Variable correlation heatmap created successfully")
         } else {
-          if (verbose) message("Invalid correlation matrix - contains NAs or infinite values")
+          warning("Variable correlation heatmap not drawn: some metrics share too few samples ",
+                  "for a correlation.", call. = FALSE)
         }
       }
 
     }, error = function(e) {
-      if (verbose) message("Error creating correlation heatmap: ", e$message)
+      warning("Variable correlation heatmap not drawn: ", e$message, call. = FALSE)
     })
   }
   

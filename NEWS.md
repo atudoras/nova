@@ -32,6 +32,15 @@
 * **Results keep their `metadata` when too few metrics vary to correlate.** A `return()`
   inside the correlation block's `tryCatch()` exited the whole function, so any run with
   fewer than two varying metrics came back without `metadata`.
+* **The variable correlation heatmap is drawn.** Its sample ID ended in `row_number()`, so no
+  two metrics ever shared a row, every r was `NA`, and clustering failed with a message
+  shown only under `verbose`. It now correlates across well x timepoint samples, keyed as
+  `pca_analysis_enhanced()` keys its rows: with no missing values it is exactly the matrix
+  a scaled PCA decomposes (metrics below PCA's variance threshold are shown too). Metrics
+  cluster on 1 - r, so exactly proportional ones no longer break it. The title gives samples
+  and wells separately, because samples from one well are repeated measures. If it cannot be
+  drawn it now warns. The new heatmap is descriptive: treatment, well and time effects are
+  pooled in every r.
 
 # NOVA 0.5.0
 

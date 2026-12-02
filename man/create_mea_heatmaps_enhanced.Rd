@@ -61,7 +61,8 @@ Function will auto-detect which columns are available.}
 
 \item{sample_id_columns}{Character vector of columns jointly identifying one sample
 (default: \code{c("Experiment", "Well")}). Used to key the rows of the
-\code{split_by = "combination"} heatmap. Well IDs repeat across plates, so dropping
+\code{split_by = "combination"} heatmap and, together with the timepoint, of the
+variable correlation. Well IDs repeat across plates, so dropping
 \code{"Experiment"} pools the same well from different experiments into a single row.
 The main per-group heatmaps deliberately pool replicate wells and are unaffected.}
 
@@ -136,7 +137,10 @@ A list containing:
 \describe{
   \item{individual_heatmaps}{Named list of heatmap objects for each grouping variable}
   \item{combined_heatmap}{Heatmap object for grouping variable interactions (if applicable)}
-  \item{variable_correlation}{List with correlation heatmap and correlation matrix}
+  \item{variable_correlation}{List with correlation heatmap and correlation matrix: Pearson r
+    between metrics across well x timepoint samples, the rows
+    \code{pca_analysis_enhanced()} uses. Descriptive only: samples from one well are
+    repeated measures, and treatment, well and time effects are all pooled.}
   \item{metadata}{List containing processing information and parameters used}
 }
 Each heatmap object contains: heatmap (pheatmap object), scaled_data (processed matrix),

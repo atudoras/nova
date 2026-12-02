@@ -285,3 +285,65 @@ test_that("split_by = 'combination' creates a combination_result with pheatmap",
   expect_true(is.matrix(result$combination_result$data))
   expect_true(is.data.frame(result$combination_result$annotation))
 })
+
+# Two plates that reuse well IDs, three timepoints, four metrics. Metrics 1 and 2
+# share a signal so the correlations are not all near zero.
+make_correlation_data <- function() {
+  set.seed(7)
+  d <- expand.grid(Timepoint  = c("baseline", "1h", "2h"),
+                   Well       = c("A1", "A2", "A3"),
+                   Experiment = c("MEA001", "MEA002"),
+                   stringsAsFactors = FALSE)
+  d$Treatment <- ifelse(d$Well == "A1", "PBS", "KA")
+  d$Genotype  <- "WT"
+  shared <- rnorm(nrow(d))
+  metrics <- list("Firing Rate" = shared + rnorm(nrow(d), sd = 0.5),
+                  "Burst Rate"  = shared + rnorm(nrow(d), sd = 0.5),
+                  "Synchrony"   = rnorm(nrow(d)),
+                  "Spikes"      = rnorm(nrow(d)))
+  do.call(rbind, lapply(names(metrics), function(v)
+    cbind(d, Variable = v, Normalized_Value = metrics[[v]])))
+}
+
+test_that("variable correlation is the matrix a scaled PCA decomposes", {
+  # Regression: row_number() in the sample ID gave every metric its own rows, so
+  # no two metrics shared one, every r was NA and the heatmap was never drawn.
+  d   <- make_correlation_data()
+  pca <- pca_analysis_enhanced(normalized_data = d, verbose = FALSE)$pca_result
+  r_pca <- pca$rotation %*% diag(pca$sdev^2) %*% t(pca$rotation)
+  res <- suppressWarnings(create_mea_heatmaps_enhanced(
+    data = d, save_plots = FALSE, verbose = FALSE))
+  r <- res$variable_correlation$correlation_matrix
+  expect_equal(dim(r), c(4L, 4L))
+  expect_equal(r[rownames(r_pca), rownames(r_pca)], r_pca, ignore_attr = TRUE)
+})
+
+test_that("variable correlation title separates samples from independent wells", {
+  res <- suppressWarnings(create_mea_heatmaps_enhanced(
+    data = make_correlation_data(), save_plots = FALSE, verbose = FALSE))
+  labels <- unlist(lapply(res$variable_correlation$heatmap$gtable$grobs,
+                          function(g) g$label))
+  expect_true("Variable Correlation - Pearson (18 samples from 6 wells)" %in% labels)
+})
+
+test_that("variable correlation draws metrics that are exactly proportional", {
+  d <- make_correlation_data()
+  d <- d[d$Variable == "Firing Rate", ]
+  d2 <- transform(d, Variable = "Spikes", Normalized_Value = 10 * Normalized_Value)
+  res <- suppressWarnings(create_mea_heatmaps_enhanced(
+    data = rbind(d, d2), save_plots = FALSE, verbose = FALSE))
+  expect_s3_class(res$variable_correlation$heatmap, "pheatmap")
+  expect_equal(unname(res$variable_correlation$correlation_matrix), matrix(1, 2, 2))
+})
+
+test_that("a correlation heatmap that cannot be drawn says so", {
+  # The two metrics never share a sample, so their r is undefined.
+  d <- make_correlation_data()
+  d <- d[(d$Variable == "Firing Rate" & d$Experiment == "MEA001") |
+         (d$Variable == "Burst Rate"  & d$Experiment == "MEA002"), ]
+  w <- capture_warnings(res <- create_mea_heatmaps_enhanced(
+    data = d, create_individual_heatmaps = FALSE, create_combined_heatmap = FALSE,
+    save_plots = FALSE, verbose = FALSE))
+  expect_null(res$variable_correlation)
+  expect_true(any(grepl("Variable correlation heatmap not drawn", w, fixed = TRUE)))
+})
